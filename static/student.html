@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Pick Your BD Project</title>
+<style>
+body {
+font-family: monospace;
+background:#111;
+color:#0f0;
+text-align:center;
+padding:2rem;
+}
+h1 { color:#6f6; margin-bottom:0.5rem; }
+#team { color:#0f0; font-size:1.2rem; margin-bottom:1rem; }
+#status { 
+  color:#ff0; 
+  font-size:1.1rem; 
+  margin-bottom:1.5rem; 
+  font-weight:bold;
+  padding:0.5rem;
+  background:#333;
+  border-radius:5px;
+  display:inline-block;
+}
+button {
+width:200px; height:80px; margin:1rem;
+font-size:1.2rem;
+background:#060; color:#fff; border:2px solid #0f0;
+cursor:pointer; border-radius:8px;
+transition: all 0.3s;
+}
+button:hover:not(:disabled) {
+  background:#0a0;
+  transform: scale(1.05);
+}
+button:disabled { 
+  background:#222; 
+  color:#888; 
+  border-color:#333; 
+  cursor:not-allowed; 
+}
+#msg { margin-top:2rem; font-size:1.1rem; color:#6f6; }
+.error { color:#f66; }
+</style>
+</head>
+<body>
+<h1>BD Project Selection</h1>
+<div id="team">Team {{TEAM_ID}}</div>
+<div id="status">⏳ Waiting for selection to start...</div>
+<div id="projects"></div>
+<div id="msg"></div>
+<script>
+const teamID = "{{TEAM_ID}}";
+const token = "{{TOKEN}}";
+const msg = document.getElementById('msg');
+const statusDiv = document.getElementById('status');
+const div = document.getElementById('projects');
+let tokenAlreadyUsed = false;
+let selectionEnabled = false;
+
+async function checkTokenStatus() {
+  try {
+    const res = await fetch(`/api/token/${token}/status`);
+    const data = await res.json();
+    if (data.used || data.already_picked) {
+      tokenAlreadyUsed = true;
+      const reason = data.already_picked ?
+        `You already picked Project ${data.picked_project}` :
+        'This token has already been used';
+      msg.innerHTML = `<span class="error">${reason}. You cannot pick again.</span>`;
+      statusDiv.style.display = 'none';
+      return true;
+    }
+  } catch (e) {
+    console.log('Token check error:', e);
+  }
+  return false;
+}
+
+async function checkSelectionStatus() {
+  try {
+    const res = await fetch('/api/selection/status');
+    const data = await res.json();
+    updateSelectionStatus(data.enabled);
+  } catch (e) {
+    console.log('Selection status check error:', e);
+  }
+}
+
+function updateSelectionStatus(enabled) {
+  selectionEnabled = enabled;
+  if (enabled) {
+    statusDiv.textContent = 'Selection is OPEN! Choose your project now!';
+    statusDiv.style.color = '#0f0';
+    statusDiv.style.background = '#062';
+  } else {
+    statusDiv.textContent = 'Waiting for selection to start...';
+    statusDiv.style.color = '#ff0';
+    statusDiv.style.background = '#333';
+  }
+  updateButtons();
+}
+
+function updateButtons() {
+  const buttons = div.querySelectorAll('button');
+  buttons.forEach(b => {
+    b.disabled = tokenAlreadyUsed || !selectionEnabled;
+  });
+}
+
+async function loadCounts() {
+  const res = await fetch('/api/admin/status');
+  const data = await res.json();
+  div.innerHTML = '';
+  for (let i = 1; i <= 4; i++) {
+    const b = document.createElement('button');
+    b.id = 'p' + i;
+    b.innerHTML = `Project ${i}<br>${data['project_' + i]} left`;
+    b.onclick = () => pick(i);
+    div.appendChild(b);
+  }
+  updateButtons();
+}
+
+function updateCount(project, remaining) {
+  const btn = document.getElementById('p' + project);
+  if (btn) btn.innerHTML = `Project ${project}<br>${remaining} left`;
+}
+
+function connectWS() {
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${protocol}//${location.host}/ws`);
+  
+  ws.onopen = () => {
+    console.log('WebSocket connected');
+  };
+  
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'selection_status') {
+      updateSelectionStatus(m.enabled);
+    } else if (m.project && m.remaining !== undefined) {
+      updateCount(m.project, m.remaining);
+    }
+  };
+  
+  ws.onclose = () => {
+    console.log('WebSocket disconnected, reconnecting...');
+    setTimeout(connectWS, 2000);
+  };
+  
+  ws.onerror = (error) => {
+    console.log('WebSocket error:', error);
+  };
+}
+
+async function pick(project) {
+  if (tokenAlreadyUsed || !selectionEnabled) {
+    if (!selectionEnabled) {
+      msg.innerHTML = '<span class="error">Selection is not open yet!</span>';
+    }
+    return;
+  }
+  
+  msg.textContent = "Submitting...";
+  for (let b of div.querySelectorAll('button')) b.disabled = true;
+  
+  try {
+    const res = await fetch(`/api/pick/${token}?project=${project}`, {
+      method: 'POST'
+    });
+    
+    if (!res.ok) {
+      const text = await res.text();
+      msg.innerHTML = `<span class="error">${text}</span>`;
+      updateButtons();
+      return;
+    }
+    
+    const text = await res.text();
+    msg.textContent = `🎉 You successfully picked Project ${project}! Remaining slots: ${text}`;
+    msg.style.color = '#0f0';
+    tokenAlreadyUsed = true;
+    statusDiv.textContent = '✅ Selection Complete!';
+    statusDiv.style.background = '#062';
+  } catch (e) {
+    msg.innerHTML = `<span class="error">Error: ${e}</span>`;
+    updateButtons();
+  }
+}
+
+async function init() {
+  await checkTokenStatus();
+  await checkSelectionStatus();
+  await loadCounts();
+  connectWS();
+}
+
+init();
+</script>
+</body>
+</html>

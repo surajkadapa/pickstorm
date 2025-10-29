@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>BD Project Dashboard</title>
+<style>
+body { 
+  font-family: monospace; 
+  background:#111; 
+  color:#0f0; 
+  padding:2rem; 
+}
+h1 { color:#6f6; margin-bottom:2rem; }
+#data { margin-top:1rem; }
+table { 
+  border-collapse:collapse; 
+  width:100%; 
+  margin-bottom:2rem;
+}
+td,th { 
+  border:1px solid #0f0; 
+  padding:0.5rem 1rem; 
+  text-align:center; 
+}
+th {
+  background: #1a1a1a;
+  font-weight: bold;
+}
+#slotsTable {
+  width: 50%;
+}
+#picksTable {
+  width: 100%;
+  font-size: 0.9rem;
+}
+button { 
+  margin:0.5rem; 
+  padding:0.75rem 1.5rem; 
+  background:#060; 
+  color:#fff; 
+  border:2px solid #0f0; 
+  cursor:pointer; 
+  border-radius:5px;
+  font-family: monospace;
+  font-size:1rem;
+  transition: all 0.3s;
+}
+button:hover {
+  background:#0a0;
+  transform: scale(1.05);
+}
+#toggleBtn { 
+  font-size:1.3rem; 
+  padding:1rem 2rem; 
+  margin-right:1rem; 
+  font-weight:bold;
+}
+#toggleBtn.enabled { 
+  background:#0a0; 
+  border-color:#0f0;
+  animation: pulse 2s infinite;
+}
+#toggleBtn.disabled { 
+  background:#600; 
+  border-color:#f00;
+  color:#faa;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+.controls { 
+  margin-bottom:2rem; 
+  padding:1rem;
+  background:#1a1a1a;
+  border-radius:5px;
+  border:1px solid #0f0;
+}
+.info {
+  color:#6f6;
+  margin-top:1rem;
+  font-size:0.9rem;
+}
+.status-badge {
+  display: inline-block;
+  padding: 0.5rem 1rem;
+  border-radius: 5px;
+  margin-left: 1rem;
+  font-size: 0.9rem;
+}
+.status-open {
+  background: #062;
+  color: #0f0;
+  border: 1px solid #0f0;
+}
+.status-closed {
+  background: #600;
+  color: #faa;
+  border: 1px solid #f00;
+}
+.section {
+  margin-bottom: 3rem;
+}
+.picks-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+.export-btn {
+  background: #046;
+  border-color: #06f;
+  color: #6cf;
+  font-size: 0.9rem;
+  padding: 0.5rem 1rem;
+}
+.export-btn:hover {
+  background: #068;
+}
+#picksCount {
+  color: #6f6;
+  font-size: 1.1rem;
+}
+</style>
+</head>
+<body>
+<h1>BD Project Dashboard</h1>
+
+<div class="controls">
+  <button id="toggleBtn" onclick="toggleSelection()">Loading...</button>
+  <span id="statusBadge" class="status-badge"></span>
+  <br><br>
+  <button onclick="resetAll()">Reset All Tokens & Picks</button>
+  <button onclick="loadData()">Refresh Data</button>
+  <p class="info">💡 Click START to allow students to pick projects. Click STOP to disable selection.</p>
+</div>
+
+<h2>Project Slots</h2>
+<table id="slotsTable">
+<thead><tr><th>Project</th><th>Remaining Slots</th></tr></thead>
+<tbody id="data"></tbody>
+</table>
+
+<div class="section">
+<div class="picks-header">
+  <h2>All Picks <span id="picksCount"></span></h2>
+  <button class="export-btn" onclick="exportPicks()">📥 Export CSV</button>
+</div>
+<table id="picksTable">
+<thead><tr><th>#</th><th>Team ID</th><th>Project</th><th>Time</th></tr></thead>
+<tbody id="picksData"></tbody>
+</table>
+</div>
+
+<p class="info">Auto-refresh every 5 seconds via WebSocket</p>
+
+<script>
+const tbody = document.getElementById('data');
+const picksBody = document.getElementById('picksData');
+const toggleBtn = document.getElementById('toggleBtn');
+const statusBadge = document.getElementById('statusBadge');
+const picksCount = document.getElementById('picksCount');
+let selectionEnabled = false;
+let allPicks = [];
+
+async function toggleSelection() {
+  try {
+    toggleBtn.disabled = true;
+    const res = await fetch('/api/admin/toggle', { method: 'POST' });
+    const data = await res.json();
+    updateToggleButton(data.enabled);
+  } catch (e) {
+    alert('Error toggling selection: ' + e);
+  } finally {
+    toggleBtn.disabled = false;
+  }
+}
+
+function updateToggleButton(enabled) {
+  selectionEnabled = enabled;
+  if (enabled) {
+    toggleBtn.textContent = '🟢 STOP Selection';
+    toggleBtn.className = 'enabled';
+    statusBadge.textContent = '● OPEN';
+    statusBadge.className = 'status-badge status-open';
+  } else {
+    toggleBtn.textContent = '🔴 START Selection';
+    toggleBtn.className = 'disabled';
+    statusBadge.textContent = '● CLOSED';
+    statusBadge.className = 'status-badge status-closed';
+  }
+}
+
+async function loadSelectionStatus() {
+  try {
+    const res = await fetch('/api/selection/status');
+    const data = await res.json();
+    updateToggleButton(data.enabled);
+  } catch (e) {
+    console.error('Error loading selection status:', e);
+  }
+}
+
+function updateTable(project, remaining) {
+  const row = tbody.querySelector(`[data-id='${project}']`);
+  if (row) {
+    row.children[1].textContent = remaining;
+  }
+}
+
+async function resetAll() {
+  if (!confirm("Are you sure? This will:\n- Reset ALL tokens (students can pick again)\n- Clear ALL project picks\n\nThis action cannot be undone!")) {
+    return;
+  }
+  
+  try {
+    const res = await fetch('/api/admin/reset', { method: 'POST' });
+    const data = await res.json();
+    alert('✅ ' + (data.message || 'Reset complete.'));
+    await loadData();
+  } catch (e) {
+    alert('❌ Error during reset: ' + e);
+  }
+}
+
+async function loadData() {
+  try {
+    const res = await fetch('/api/admin/status');
+    const data = await res.json();
+    tbody.innerHTML = '';
+    for (let i = 1; i <= 4; i++) {
+      const tr = document.createElement('tr');
+      tr.dataset.id = i;
+      tr.innerHTML = `<td>Project ${i}</td><td>${data['project_' + i]}</td>`;
+      tbody.appendChild(tr);
+    }
+  } catch (e) {
+    console.error('Error loading data:', e);
+  }
+}
+
+async function loadPicks() {
+  try {
+    const res = await fetch('/api/admin/picks');
+    const picks = await res.json();
+    allPicks = picks;
+    
+    picksBody.innerHTML = '';
+    picksCount.textContent = `(${picks.length} total)`;
+    
+    if (picks.length === 0) {
+      picksBody.innerHTML = '<tr><td colspan="4" style="color:#888;">No picks yet</td></tr>';
+      return;
+    }
+    
+    picks.forEach((pick, idx) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${idx + 1}</td>
+        <td>${pick.team_id}</td>
+        <td>Project ${pick.project_id}</td>
+        <td>${pick.time}</td>
+      `;
+      picksBody.appendChild(tr);
+    });
+  } catch (e) {
+    console.error('Error loading picks:', e);
+  }
+}
+
+function exportPicks() {
+  if (allPicks.length === 0) {
+    alert('No picks to export');
+    return;
+  }
+  
+  // Create CSV
+  let csv = 'Team ID,Project ID,Time\n';
+  allPicks.forEach(pick => {
+    csv += `${pick.team_id},${pick.project_id},${pick.time}\n`;
+  });
+  
+  // Download
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `bd_project_picks_${new Date().toISOString().split('T')[0]}.csv`;
+  a.click();
+  window.URL.revokeObjectURL(url);
+}
+
+function connectWS() {
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${protocol}//${location.host}/ws`);
+  
+  ws.onopen = () => {
+    console.log('WebSocket connected');
+  };
+  
+  ws.onmessage = ev => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === 'selection_status') {
+      updateToggleButton(msg.enabled);
+    } else if (msg.project && msg.remaining !== undefined) {
+      updateTable(msg.project, msg.remaining);
+      // Reload picks when someone makes a pick
+      loadPicks();
+    }
+  };
+  
+  ws.onclose = () => {
+    console.log('WebSocket disconnected, reconnecting...');
+    setTimeout(connectWS, 2000);
+  };
+  
+  ws.onerror = (error) => {
+    console.log('WebSocket error:', error);
+  };
+}
+
+async function init() {
+  await loadSelectionStatus();
+  await loadData();
+  await loadPicks();
+  connectWS();
+}
+
+init();
+</script>
+</body>
+</html>
